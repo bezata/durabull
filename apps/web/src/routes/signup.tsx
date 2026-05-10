@@ -30,9 +30,10 @@ function SignupPage() {
   const { invitationId } = Route.useSearch()
   const navigate = useNavigate()
   const { signIn, signUp, isLoading: sessionLoading, refetch } = useAuth()
-  const { config: appConfig } = useAppConfig()
+  const { config: appConfig, isLoading: appConfigLoading } = useAppConfig()
   const oauthProviders = appConfig.oauthProviders
   const showSocialBlock = oauthProviders.google || oauthProviders.github
+  const publicSignupBlocked = appConfig.publicSignupDisabled && !invitationId
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -61,7 +62,7 @@ function SignupPage() {
   }
 
   // Redirect if already authenticated (handled by root layout)
-  if (sessionLoading) {
+  if (sessionLoading || appConfigLoading) {
     return (
       <AuthLayout>
         <div className="flex min-h-screen items-center justify-center">
@@ -69,6 +70,16 @@ function SignupPage() {
         </div>
       </AuthLayout>
     )
+  }
+
+  // Public signup is closed on this deployment. Invited users still reach
+  // signUp.email via /invite/$invitationId. Server-side defense is
+  // DURABULL_ALLOW_USER_TO_CREATE_ORG=false, which blocks org creation for
+  // any new user that bypasses this redirect by hitting /api/auth/sign-up
+  // directly.
+  if (publicSignupBlocked) {
+    navigate({ to: '/login' })
+    return null
   }
 
   // Note: We don't redirect authenticated users here because

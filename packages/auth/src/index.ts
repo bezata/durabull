@@ -184,7 +184,9 @@ export async function createAuth(options?: CreateAuthOptions) {
     },
     plugins: [
       organization({
-        allowUserToCreateOrganization: true,
+        // Default to upstream behavior (true). Set DURABULL_ALLOW_USER_TO_CREATE_ORG=false
+        // on self-hosted deployments where only invited members should access the dashboard.
+        allowUserToCreateOrganization: env.DURABULL_ALLOW_USER_TO_CREATE_ORG ?? true,
         ...(options?.sendInvitationEmail && {
           sendInvitationEmail: options.sendInvitationEmail,
         }),

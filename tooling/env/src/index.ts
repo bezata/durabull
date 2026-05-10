@@ -82,6 +82,8 @@ const envSchema = z.object({
   DURABULL_CLOUD: optionalBoolean,
   DURABULL_AUTHLESS: optionalBoolean,
   DURABULL_ENV_CONNECTIONS: optionalBoolean,
+  DURABULL_ALLOW_USER_TO_CREATE_ORG: optionalBoolean,
+  DURABULL_DISABLE_PUBLIC_SIGNUP: optionalBoolean,
   DURABULL_REDIS_URL_ENCRYPTION_KEY: optionalString,
   DURABULL_REDIS_PORT: optionalInt,
   DURABULL_REDIS_URL_DEFAULT: optionalString,

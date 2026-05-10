@@ -141,6 +141,7 @@ function getAppConfig() {
       google: !!(env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET),
       github: !!(env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET),
     },
+    publicSignupDisabled: env.DURABULL_DISABLE_PUBLIC_SIGNUP ?? false,
     posthog: {
       enabled: !!posthogKey,
       key: posthogKey,

@@ -20,6 +20,7 @@ const FALLBACK_APP_CONFIG: AppConfigResponse = {
     google: false,
     github: false,
   },
+  publicSignupDisabled: false,
   posthog: {
     enabled: false,
     key: null,
