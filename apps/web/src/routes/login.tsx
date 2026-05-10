@@ -311,26 +311,30 @@ function LoginPage() {
             </Button>
           </form>
 
-          {/* Link to Sign Up */}
-          <p className="mt-6 text-center text-sm text-muted-foreground">
-            Don't have an account?{' '}
-            {invitationId ? (
-              <Link
-                to="/signup"
-                search={{ invitationId }}
-                className="font-medium text-foreground hover:text-foreground/80 underline underline-offset-4"
-              >
-                Sign up
-              </Link>
-            ) : (
-              <Link
-                to="/signup"
-                className="font-medium text-foreground hover:text-foreground/80 underline underline-offset-4"
-              >
-                Sign up
-              </Link>
-            )}
-          </p>
+          {/* Link to Sign Up — hidden when public signup is disabled, since the
+              destination immediately bounces back here. Invited users still
+              reach signup via the /invite/$invitationId page. */}
+          {(!appConfig.publicSignupDisabled || invitationId) && (
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              Don't have an account?{' '}
+              {invitationId ? (
+                <Link
+                  to="/signup"
+                  search={{ invitationId }}
+                  className="font-medium text-foreground hover:text-foreground/80 underline underline-offset-4"
+                >
+                  Sign up
+                </Link>
+              ) : (
+                <Link
+                  to="/signup"
+                  className="font-medium text-foreground hover:text-foreground/80 underline underline-offset-4"
+                >
+                  Sign up
+                </Link>
+              )}
+            </p>
+          )}
         </Card>
       </div>
     </AuthLayout>
