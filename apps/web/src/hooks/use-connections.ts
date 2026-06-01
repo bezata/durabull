@@ -3,7 +3,8 @@
  * Types are automatically inferred from the server via InferResponseType
  */
 
-import { AnalyticsEvents, trackEvent } from '@durabull/analytics'
+import { trackEvent } from '@durabull/analytics/browser'
+import { AnalyticsEvents } from '@durabull/analytics/events'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connectionsQueryKey } from '@/components/connection-provider'
 import { api, handleRes, type InferResponseType } from '@/lib/api'
@@ -54,6 +55,7 @@ export function useCreateConnection() {
       environment?: 'development' | 'staging' | 'production'
       isDefault?: boolean
       prefix?: string
+      allowSelfSignedCerts?: boolean
     }) => {
       const res = await api.connections.$post({
         json: data,
@@ -99,6 +101,7 @@ export function useUpdateConnection() {
         environment?: 'development' | 'staging' | 'production'
         isDefault?: boolean
         prefix?: string
+        allowSelfSignedCerts?: boolean
       }
     }) => {
       const res = await api.connections[':id'].$patch({
@@ -163,9 +166,15 @@ export function useDeleteConnection() {
 // Test connection mutation
 export function useTestConnection() {
   return useMutation({
-    mutationFn: async (url: string) => {
+    mutationFn: async ({
+      url,
+      allowSelfSignedCerts,
+    }: {
+      url: string
+      allowSelfSignedCerts?: boolean
+    }) => {
       const res = await api.connections.test.$post({
-        json: { url },
+        json: { url, allowSelfSignedCerts },
       })
       return handleRes<TestConnectionResponse>(res)
     },

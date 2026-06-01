@@ -28,6 +28,10 @@ type ResolveAlertEventResponse = InferResponseType<
   ConnectionAlertsEndpoint['events'][':eventId']['resolve']['$post'],
   200
 >
+type RetryAlertDeliveryResponse = InferResponseType<
+  ConnectionAlertsEndpoint['events'][':eventId']['deliveries'][':deliveryId']['retry']['$post'],
+  200
+>
 type TestAlertRuleResponse = InferResponseType<
   ConnectionAlertsEndpoint['rules'][':ruleId']['test']['$post'],
   200
@@ -62,15 +66,24 @@ export type AlertNotificationChannel =
       stateId?: string
       priority?: number
     }
+  | {
+      type: 'webhook'
+      url: string
+      secret?: string
+      secretConfigured?: boolean
+      secretLast4?: string
+    }
 
 export interface AlertDeliveryRecord {
   id: string
-  channelType: 'email' | 'linear'
+  channelType: 'email' | 'linear' | 'webhook'
   status: 'pending' | 'claimed' | 'delivered' | 'failed'
   target: string
+  attemptCount?: number | null
   externalIdentifier?: string | null
   externalUrl?: string | null
   lastError?: string | null
+  providerMetadata?: Record<string, unknown>
 }
 
 export interface AlertRuleRecord {
@@ -143,6 +156,20 @@ export interface AlertTestResult {
     failedMetrics: { count: number; dataPoints: number[] }
     completedMetrics: { count: number; dataPoints: number[] }
   }
+  webhookTests?: Array<{
+    url: string
+    success: boolean
+    httpStatus: number | null
+    durationMs: number
+    error?: string
+  }>
+}
+
+export interface WebhookTestResult {
+  success: boolean
+  httpStatus: number | null
+  durationMs: number
+  error?: string
 }
 
 export interface AlertRuleMutationInput {
@@ -213,6 +240,16 @@ function normalizeNotificationChannels(value: unknown): AlertNotificationChannel
           assigneeId: typeof entry.assigneeId === 'string' ? entry.assigneeId : undefined,
           stateId: typeof entry.stateId === 'string' ? entry.stateId : undefined,
           priority: typeof entry.priority === 'number' ? entry.priority : undefined,
+        },
+      ]
+    }
+    if (entry.type === 'webhook' && typeof entry.url === 'string') {
+      return [
+        {
+          type: 'webhook',
+          url: entry.url,
+          secretConfigured: entry.secretConfigured === true,
+          secretLast4: typeof entry.secretLast4 === 'string' ? entry.secretLast4 : undefined,
         },
       ]
     }
@@ -294,7 +331,13 @@ function normalizeAlertDeliveries(value: unknown): AlertDeliveryRecord[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((entry) => {
     if (!isRecord(entry)) return []
-    if (entry.channelType !== 'email' && entry.channelType !== 'linear') return []
+    if (
+      entry.channelType !== 'email' &&
+      entry.channelType !== 'linear' &&
+      entry.channelType !== 'webhook'
+    ) {
+      return []
+    }
     return [
       {
         id: typeof entry.id === 'string' ? entry.id : '',
@@ -307,10 +350,12 @@ function normalizeAlertDeliveries(value: unknown): AlertDeliveryRecord[] {
             ? entry.status
             : 'pending',
         target: typeof entry.target === 'string' ? entry.target : '',
+        attemptCount: typeof entry.attemptCount === 'number' ? entry.attemptCount : null,
         externalIdentifier:
           typeof entry.externalIdentifier === 'string' ? entry.externalIdentifier : null,
         externalUrl: typeof entry.externalUrl === 'string' ? entry.externalUrl : null,
         lastError: typeof entry.lastError === 'string' ? entry.lastError : null,
+        providerMetadata: isRecord(entry.providerMetadata) ? entry.providerMetadata : undefined,
       },
     ]
   })
@@ -323,6 +368,18 @@ function invalidateAlertQueries(queryClient: QueryClient, connectionId?: string)
   if (connectionId) {
     queryClient.invalidateQueries({ queryKey: ['alerts', 'connection', connectionId] })
   }
+}
+
+/** Open incident count for one connection, or org-wide when connectionId is omitted. */
+export function getOpenAlertCount(
+  connections: AlertSummaryConnection[] | undefined,
+  connectionId?: string
+): number {
+  const entries = connections ?? []
+  if (connectionId) {
+    return entries.find((entry) => entry.connectionId === connectionId)?.count ?? 0
+  }
+  return entries.reduce((sum, entry) => sum + entry.count, 0)
 }
 
 export function useAlertSummary(options?: { refetchInterval?: number }) {
@@ -480,14 +537,52 @@ export function useResolveAlertEvent() {
   })
 }
 
+export function useRetryAlertDelivery() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async ({
+      connectionId,
+      eventId,
+      deliveryId,
+    }: {
+      connectionId: string
+      eventId: string
+      deliveryId: string
+    }) => {
+      const res = await api.c[':connectionId'].alerts.events[':eventId'].deliveries[
+        ':deliveryId'
+      ].retry.$post({
+        param: { connectionId, eventId, deliveryId },
+      })
+      const data = await handleRes<RetryAlertDeliveryResponse>(res)
+      return { event: normalizeAlertEvent(data.event) }
+    },
+    onSuccess: (_, variables) => invalidateAlertQueries(queryClient, variables.connectionId),
+  })
+}
+
 export function useTestAlertRule(connectionId: string | undefined) {
   return useMutation({
-    mutationFn: async (ruleId: string) => {
+    mutationFn: async ({ ruleId, deliver = false }: { ruleId: string; deliver?: boolean }) => {
       const res = await api.c[':connectionId'].alerts.rules[':ruleId'].test.$post({
         param: { connectionId: connectionId!, ruleId },
+        query: deliver ? { deliver: 'true' } : {},
       })
       const data = await handleRes<TestAlertRuleResponse>(res)
       return data as AlertTestResult
+    },
+  })
+}
+
+export function useTestWebhook(connectionId: string | undefined) {
+  return useMutation({
+    mutationFn: async (input: { url: string; secret?: string; ruleId?: string }) => {
+      const res = await api.c[':connectionId'].alerts.webhooks.test.$post({
+        param: { connectionId: connectionId! },
+        json: input,
+      })
+      return handleRes<WebhookTestResult>(res)
     },
   })
 }
