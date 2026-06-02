@@ -1,5 +1,4 @@
-import { trackEvent } from '@durabull/analytics/browser'
-import { AnalyticsEvents, AnalyticsProperties, DialogType } from '@durabull/analytics/events'
+import { AnalyticsEvents, DialogType, trackEvent } from '@durabull/analytics'
 import { useState, useEffect } from 'react'
 import { AlertTriangle, Trash2, Loader2 } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
@@ -60,11 +59,11 @@ export function DeleteQueueDialog({ queueName, open, onOpenChange }: DeleteQueue
       onOpenChange={(newOpen) => {
         if (newOpen) {
           trackEvent(AnalyticsEvents.DIALOG_OPENED, {
-            [AnalyticsProperties.DIALOG_TYPE]: DialogType.DELETE_QUEUE,
+            dialog_type: DialogType.DELETE_QUEUE,
           })
         } else {
           trackEvent(AnalyticsEvents.DIALOG_CLOSED, {
-            [AnalyticsProperties.DIALOG_TYPE]: DialogType.DELETE_QUEUE,
+            dialog_type: DialogType.DELETE_QUEUE,
           })
         }
         onOpenChange(newOpen)

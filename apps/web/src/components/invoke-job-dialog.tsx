@@ -1,8 +1,7 @@
 import { Loader2, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { trackEvent } from '@durabull/analytics/browser'
-import { AnalyticsEvents, AnalyticsProperties, DialogType } from '@durabull/analytics/events'
+import { AnalyticsEvents, DialogType, trackEvent } from '@durabull/analytics'
 import { JsonEditor } from '@/components/json-editor'
 import { Button } from '@/components/ui/button'
 import {
@@ -82,7 +81,7 @@ export function InvokeJobDialog({
       open={open}
       onOpenChange={(newOpen) => {
         trackEvent(newOpen ? AnalyticsEvents.DIALOG_OPENED : AnalyticsEvents.DIALOG_CLOSED, {
-          [AnalyticsProperties.DIALOG_TYPE]: DialogType.INVOKE_JOB,
+          dialog_type: DialogType.INVOKE_JOB,
         })
         onOpenChange(newOpen)
       }}

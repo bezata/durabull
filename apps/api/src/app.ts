@@ -1,4 +1,3 @@
-import { isAllowedPosthogHostname } from '@durabull/analytics/server'
 import { getDatabaseMode, getDb, shouldUseEnvConnections, user } from '@durabull/dal'
 import { env } from '@durabull/env'
 import { eq } from 'drizzle-orm'
@@ -11,25 +10,19 @@ import { secureHeaders } from 'hono/secure-headers'
 
 import { getAuth } from './lib/auth'
 import { isAuthlessMode } from './lib/authless'
-import { bootstrapServerAnalytics } from './lib/configure-server-analytics'
 import { getAppVersionPayload } from './lib/build-info'
-import { mountMcpWellKnownRoutes } from './mcp/auth/mount-well-known'
-import { mountMcpIngress } from './mcp/mount'
 import { RedisUnavailableError } from './lib/redis'
 import { createSessionMiddleware } from './middleware/auth'
 import { createConnectionMiddleware } from './middleware/connection'
 import {
   apiRateLimiter,
   authRateLimiter,
-  mcpOAuthRegisterRateLimiter,
-  mcpRateLimiter,
   telemetryCollectRateLimiter,
 } from './middleware/rate-limit'
 import alertsRoutes from './routes/alerts'
 import alertsGlobalRoutes from './routes/alerts-global'
 import authRoutes from './routes/auth'
 import connectionsRoutes from './routes/connections'
-import mcpOAuthRoutes from './routes/mcp-oauth'
 import invitationsRoutes from './routes/invitations'
 import jobsRoutes from './routes/jobs'
 import metricsRoutes from './routes/metrics'
@@ -40,8 +33,6 @@ import teamRoutes from './routes/team'
 import telemetryRoutes, { getTelemetryStatus } from './routes/telemetry'
 import userSettingsRoutes from './routes/user-settings'
 import workersRoutes from './routes/workers'
-
-bootstrapServerAnalytics()
 
 const DEFAULT_POSTHOG_API_HOST = 'https://us.i.posthog.com'
 const DEFAULT_POSTHOG_UI_HOST = 'https://us.posthog.com'
@@ -72,13 +63,6 @@ function getPosthogApiHost(): string {
     if (pointsToAppHost || pointsToProxyPath) {
       console.warn(
         `[PostHog] POSTHOG_HOST "${rawHost}" points to this app/proxy. Falling back to ${DEFAULT_POSTHOG_API_HOST}`
-      )
-      return DEFAULT_POSTHOG_API_HOST
-    }
-
-    if (parsedHost.protocol !== 'https:' || !isAllowedPosthogHostname(parsedHost.hostname)) {
-      console.warn(
-        `[PostHog] POSTHOG_HOST "${rawHost}" is not an allowed PostHog host. Falling back to ${DEFAULT_POSTHOG_API_HOST}`
       )
       return DEFAULT_POSTHOG_API_HOST
     }
@@ -340,9 +324,6 @@ export async function createApiApp(options: CreateApiAppOptions = {}) {
     if (path.includes('/get-session') || path.includes('/session')) {
       return next()
     }
-    if (path.includes('/mcp/register')) {
-      return mcpOAuthRegisterRateLimiter(c, next)
-    }
     return authRateLimiter(c, next)
   })
 
@@ -404,7 +385,6 @@ export async function createApiApp(options: CreateApiAppOptions = {}) {
   api.use('/connections/*', sessionMiddleware)
   api.use('/team/*', sessionMiddleware)
   api.use('/user-settings/*', sessionMiddleware)
-  api.use('/mcp/*', sessionMiddleware)
   api.use('/alerts/*', sessionMiddleware)
   // Connection middleware includes session handling - no need for both
   api.use('/c/:connectionId/*', connectionMiddleware)
@@ -424,7 +404,6 @@ export async function createApiApp(options: CreateApiAppOptions = {}) {
     .route('/connections', connectionsRoutes)
     .route('/team', teamRoutes)
     .route('/user-settings', userSettingsRoutes)
-    .route('/mcp', mcpOAuthRoutes)
     .route('/alerts', alertsGlobalRoutes)
     .route('/c/:connectionId/alerts', alertsRoutes)
     .route('/c/:connectionId/queues', queuesRoutes)
@@ -436,16 +415,6 @@ export async function createApiApp(options: CreateApiAppOptions = {}) {
 
   // Mount API under /api prefix
   app.route('/api', api)
-
-  const appBaseUrl = env.APP_BASE_URL ?? 'http://localhost:5173'
-
-  // OAuth Protected Resource Metadata (RFC 9728) on app origin
-  app.route('/', mountMcpWellKnownRoutes(appBaseUrl))
-
-  // MCP Streamable HTTP ingress (before SPA/static fallbacks in index.ts)
-  app.use('/mcp', mcpRateLimiter)
-  app.use('/mcp/*', mcpRateLimiter)
-  app.route('/mcp', await mountMcpIngress())
 
   // PostHog reverse proxy to bypass ad blockers
   // See: https://posthog.com/docs/advanced/proxy

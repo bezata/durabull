@@ -34,55 +34,6 @@ export const relations = defineRelations(tables, (r) => ({
       to: r.user.id,
     }),
   },
-  oauthApplication: {
-    user: r.one.user({
-      from: r.oauthApplication.userId,
-      to: r.user.id,
-    }),
-    accessTokens: r.many.oauthAccessToken(),
-    consents: r.many.oauthConsent(),
-  },
-  oauthAccessToken: {
-    application: r.one.oauthApplication({
-      from: r.oauthAccessToken.clientId,
-      to: r.oauthApplication.clientId,
-    }),
-    user: r.one.user({
-      from: r.oauthAccessToken.userId,
-      to: r.user.id,
-    }),
-  },
-  oauthConsent: {
-    application: r.one.oauthApplication({
-      from: r.oauthConsent.clientId,
-      to: r.oauthApplication.clientId,
-    }),
-    user: r.one.user({
-      from: r.oauthConsent.userId,
-      to: r.user.id,
-    }),
-  },
-  mcpServiceAccount: {
-    organization: r.one.organization({
-      from: r.mcpServiceAccount.organizationId,
-      to: r.organization.id,
-    }),
-    oauthApplication: r.one.oauthApplication({
-      from: r.mcpServiceAccount.oauthClientId,
-      to: r.oauthApplication.clientId,
-    }),
-    secrets: r.many.mcpServiceAccountSecret(),
-  },
-  mcpServiceAccountSecret: {
-    serviceAccount: r.one.mcpServiceAccount({
-      from: r.mcpServiceAccountSecret.serviceAccountId,
-      to: r.mcpServiceAccount.id,
-    }),
-    createdByUser: r.one.user({
-      from: r.mcpServiceAccountSecret.createdByUserId,
-      to: r.user.id,
-    }),
-  },
   organization: {
     members: r.many.member(),
     invitations: r.many.invitation(),
@@ -92,7 +43,6 @@ export const relations = defineRelations(tables, (r) => ({
     linearIntegration: r.one.linearIntegration(),
     linearOauthStates: r.many.linearOauthState(),
     linearJobIssues: r.many.linearJobIssue(),
-    mcpServiceAccounts: r.many.mcpServiceAccount(),
   },
   member: {
     user: r.one.user({

@@ -1,5 +1,4 @@
-import { trackEvent } from '@durabull/analytics/browser'
-import { AnalyticsEvents } from '@durabull/analytics/events'
+import { AnalyticsEvents, trackEvent } from '@durabull/analytics'
 import { Link } from '@tanstack/react-router'
 import { motion } from 'framer-motion'
 import type { LucideIcon } from 'lucide-react'

@@ -1,5 +1,4 @@
-import { trackEvent } from '@durabull/analytics/browser'
-import { AnalyticsEvents } from '@durabull/analytics/events'
+import { AnalyticsEvents, trackEvent } from '@durabull/analytics'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { zodValidator } from '@tanstack/zod-adapter'
@@ -598,8 +597,11 @@ function JobDetailPage() {
           originalJobId={job.id}
           originalJobName={job.name}
           originalJobData={job.data}
-          originalJobOpts={job.opts}
-          originalDelay={job.delay}
+          originalOptions={{
+            delay: job.delay,
+            priority: job.priority,
+            attempts: job.maxAttempts,
+          }}
           onSuccess={() => {
             navigate({
               to: '/$orgSlug/c/$connectionId/queues/$queueName',

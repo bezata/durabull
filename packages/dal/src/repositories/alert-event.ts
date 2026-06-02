@@ -9,24 +9,6 @@ function toNumber(value: number | string | bigint | null | undefined): number {
   return Number(value)
 }
 
-function buildAlertEventConnectionFilter(
-  connectionId: string,
-  organizationId: string,
-  options: {
-    status?: AlertEventStatus
-    queueName?: string
-    jobId?: string
-  }
-) {
-  return and(
-    eq(alertEvent.connectionId, connectionId),
-    eq(alertEvent.organizationId, organizationId),
-    ...(options.status ? [eq(alertEvent.status, options.status)] : []),
-    ...(options.queueName ? [eq(alertEvent.queueName, options.queueName)] : []),
-    ...(options.jobId ? [sql`${alertEvent.context}->>'jobId' = ${options.jobId}`] : [])
-  )
-}
-
 export const alertEventRepository = {
   async create(data: Omit<NewAlertEvent, 'id' | 'createdAt' | 'updatedAt'>): Promise<AlertEvent> {
     const db = await getDb()
@@ -79,17 +61,6 @@ export const alertEventRepository = {
     return { event: rows[0], created: false }
   },
 
-  async findById(id: string, organizationId: string): Promise<AlertEvent | null> {
-    const db = await getDb()
-    const rows = await db
-      .select()
-      .from(alertEvent)
-      .where(and(eq(alertEvent.id, id), eq(alertEvent.organizationId, organizationId)))
-      .limit(1)
-
-    return rows[0] ?? null
-  },
-
   async findActiveFiring(alertRuleId: string, queueName: string): Promise<AlertEvent | null> {
     const db = await getDb()
     const rows = await db
@@ -120,26 +91,6 @@ export const alertEventRepository = {
     return rows[0] ?? null
   },
 
-  async countByConnection(
-    connectionId: string,
-    organizationId: string,
-    options: {
-      status?: AlertEventStatus
-      queueName?: string
-      jobId?: string
-    }
-  ): Promise<number> {
-    const db = await getDb()
-    const [row] = await db
-      .select({
-        total: sql<number>`count(*)`,
-      })
-      .from(alertEvent)
-      .where(buildAlertEventConnectionFilter(connectionId, organizationId, options))
-
-    return toNumber(row?.total)
-  },
-
   async findByConnection(
     connectionId: string,
     organizationId: string,
@@ -155,7 +106,15 @@ export const alertEventRepository = {
     return db
       .select()
       .from(alertEvent)
-      .where(buildAlertEventConnectionFilter(connectionId, organizationId, options))
+      .where(
+        and(
+          eq(alertEvent.connectionId, connectionId),
+          eq(alertEvent.organizationId, organizationId),
+          ...(options.status ? [eq(alertEvent.status, options.status)] : []),
+          ...(options.queueName ? [eq(alertEvent.queueName, options.queueName)] : []),
+          ...(options.jobId ? [sql`${alertEvent.context}->>'jobId' = ${options.jobId}`] : [])
+        )
+      )
       .orderBy(desc(alertEvent.firedAt))
       .offset(options.offset)
       .limit(options.limit)

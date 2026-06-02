@@ -6,25 +6,27 @@ import { telemetryInstallation } from '../db/schemas/telemetry-installation/sche
 const DEFAULT_TELEMETRY_INSTALLATION_ID = 'default'
 
 export const telemetryInstallationRepository = {
-  async readAnonymousInstanceId(): Promise<string | null> {
+  async getOrCreateAnonymousInstanceId(): Promise<string> {
     const db = await getDb()
+    const now = new Date()
+
     const existing = await db
       .select({ anonymousInstanceId: telemetryInstallation.anonymousInstanceId })
       .from(telemetryInstallation)
       .where(eq(telemetryInstallation.id, DEFAULT_TELEMETRY_INSTALLATION_ID))
       .limit(1)
 
-    return existing[0]?.anonymousInstanceId ?? null
-  },
+    if (existing[0]) {
+      await db
+        .update(telemetryInstallation)
+        .set({
+          lastSeenAt: now,
+          updatedAt: now,
+        })
+        .where(eq(telemetryInstallation.id, DEFAULT_TELEMETRY_INSTALLATION_ID))
 
-  async getOrCreateAnonymousInstanceId(): Promise<string> {
-    const existingId = await this.readAnonymousInstanceId()
-    if (existingId) {
-      return existingId
+      return existing[0].anonymousInstanceId
     }
-
-    const db = await getDb()
-    const now = new Date()
 
     const [created] = await db
       .insert(telemetryInstallation)

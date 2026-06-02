@@ -19,7 +19,7 @@ export function EditAlertRuleRoute() {
   const navigate = useNavigate()
   const { currentConnection } = useConnection()
   const rulesQuery = useConnectionAlertRules(connectionId)
-  const queuesQuery = useQueues({ pageSize: 100 })
+  const queuesQuery = useQueues()
   const updateRuleMutation = useUpdateAlertRule(connectionId)
   const testRuleMutation = useTestAlertRule(connectionId)
   const linearIntegrationQuery = useLinearIntegration()
@@ -70,12 +70,7 @@ export function EditAlertRuleRoute() {
           search: { tab: 'rules' },
         })
       }}
-      onTest={() =>
-        testRuleMutation.mutateAsync({
-          ruleId,
-          deliver: (rule.notificationChannels ?? []).some((channel) => channel.type === 'webhook'),
-        })
-      }
+      onTest={() => testRuleMutation.mutateAsync(ruleId)}
     />
   )
 }

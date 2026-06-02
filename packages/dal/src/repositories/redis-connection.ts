@@ -167,21 +167,13 @@ export const redisConnectionRepository = {
   async update(
     id: string,
     organizationId: string,
-    data: Partial<
-      Pick<
-        RedisConnection,
-        'name' | 'url' | 'isDefault' | 'environment' | 'prefix' | 'allowSelfSignedCerts'
-      >
-    >
+    data: Partial<Pick<RedisConnection, 'name' | 'url' | 'isDefault' | 'environment' | 'prefix'>>
   ): Promise<RedisConnection | null> {
     assertConnectionWritesEnabled()
     const db = await getDbForOrganization(organizationId)
 
     const updateData: Partial<
-      Pick<
-        RedisConnection,
-        'name' | 'url' | 'isDefault' | 'environment' | 'prefix' | 'allowSelfSignedCerts'
-      >
+      Pick<RedisConnection, 'name' | 'url' | 'isDefault' | 'environment' | 'prefix'>
     > = { ...data }
     if (updateData.url !== undefined) {
       updateData.url = encryptRedisUrl(updateData.url)

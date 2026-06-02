@@ -1,9 +1,7 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { buildQueueAddOptions, jobOptionsSchema } from '../lib/job-options'
 import { getQueue } from '../lib/redis'
-import { getConnectionRedisOptions } from '../lib/connection-options'
 
 // Default page size for stacktraces and logs
 const DEFAULT_PAGE_SIZE = 50
@@ -82,7 +80,6 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
     const status = c.req.query('status')
     const name = c.req.query('name')
@@ -98,7 +95,7 @@ const app = new Hono()
       Number.isInteger(cursor) && cursor !== null ? Math.max(0, cursor) : (page - 1) * pageSize
     const end = start + pageSize - 1
 
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
 
     if (jobId) {
       const job = await queue.getJob(jobId)
@@ -106,7 +103,7 @@ const app = new Hono()
       if (job) {
         const state = await job.getState()
 
-        if ((status && state !== status) || (name && !job.name.toLowerCase().includes(name.toLowerCase()))) {
+        if ((status && state !== status) || (name && job.name !== name)) {
           return c.json({
             jobs: [],
             total: 0,
@@ -166,69 +163,20 @@ const app = new Hono()
       states = [status as JobState]
     }
 
-    const needsClientFilter = !!(name || jobId)
+    const jobs = await queue.getJobs(states, start, end)
 
-    if (needsClientFilter) {
-      // Fetch each state separately so we know the status without per-job getState() calls,
-      // then return all filtered results in one response for client-side pagination.
-      const jobsWithState: Array<{ job: NonNullable<Awaited<ReturnType<typeof queue.getJobs>>[number]>; state: JobState }> = []
-      for (const state of states) {
-        const stateJobs = await queue.getJobs([state])
-        for (const job of stateJobs) {
-          if (job != null) {
-            jobsWithState.push({ job, state })
-          }
-        }
-      }
-
-      const filtered = jobsWithState
-        .filter(({ job }) =>
-          name
-            ? job.name.toLowerCase().includes(name.toLowerCase())
-            : true
-        )
-        .filter(({ job }) =>
+    const mappedJobs = await Promise.all(
+      jobs
+        // Filter out undefined jobs (can happen when jobs are removed during listing)
+        .filter((job): job is NonNullable<typeof job> => job != null)
+        .filter((job) => (name ? job.name === name : true))
+        .filter((job) =>
           jobId
             ? String(job.id ?? '')
                 .toLowerCase()
                 .includes(jobId.toLowerCase())
             : true
         )
-
-      const mappedJobs = filtered.map(({ job, state }) => ({
-        id: job.id ?? '',
-        name: job.name,
-        status: state,
-        data: job.data as Record<string, unknown>,
-        progress: job.progress,
-        attemptsMade: job.attemptsMade,
-        maxAttempts: job.opts.attempts ?? 1,
-        failedReason: job.failedReason,
-        processedOn: job.processedOn,
-        finishedOn: job.finishedOn,
-        timestamp: job.timestamp,
-        delay: job.delay ?? 0,
-        priority: job.opts.priority ?? 0,
-      }))
-
-      return c.json({
-        jobs: mappedJobs,
-        total: filtered.length,
-        page: 1,
-        cursor: '0',
-        nextCursor: null,
-        hasMore: false,
-        pageSize: filtered.length,
-        totalPages: 1,
-      })
-    }
-
-    // Without filters we rely on BullMQ's native range for efficient server-side pagination.
-    const jobs = await queue.getJobs(states, start, end)
-
-    const mappedJobs = await Promise.all(
-      jobs
-        .filter((job): job is NonNullable<typeof job> => job != null)
         .map(async (job) => {
           const state = await job.getState()
           return {
@@ -249,7 +197,8 @@ const app = new Hono()
         })
     )
 
-    const total = await queue.getJobCountByTypes(...states)
+    const total = jobId ? mappedJobs.length : await queue.getJobCountByTypes(...states)
+    // Always advance by pageSize to avoid repeating the same cursor when this slice maps to 0 rows.
     const nextStart = start + pageSize
     const hasMore = nextStart < total
 
@@ -269,11 +218,10 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
     const jobId = c.req.param('jobId')
 
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
     const job = await queue.getJob(jobId)
 
     if (!job) {
@@ -315,7 +263,6 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
     const jobId = c.req.param('jobId')
     const pageStr = c.req.query('page')
@@ -327,7 +274,7 @@ const app = new Hono()
       MAX_PAGE_SIZE
     )
 
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
     const job = await queue.getJob(jobId)
 
     if (!job) {
@@ -365,7 +312,6 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
     const jobId = c.req.param('jobId')
     const pageStr = c.req.query('page')
@@ -379,7 +325,7 @@ const app = new Hono()
     const start = (page - 1) * pageSize
     const end = start + pageSize - 1
 
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
     // BullMQ getJobLogs accepts start and end parameters for pagination
     const logs = await queue.getJobLogs(jobId, start, end)
 
@@ -397,12 +343,11 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
     const jobId = c.req.param('jobId')
     const keepMostRecent = 0
 
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
     const job = await queue.getJob(jobId)
 
     if (!job) {
@@ -472,12 +417,11 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const jobId = c.req.param('jobId')
       const { keepMostRecent } = c.req.valid('json')
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
       const job = await queue.getJob(jobId)
 
       if (!job) {
@@ -544,12 +488,11 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const jobId = c.req.param('jobId')
       const { keepMostRecent } = c.req.valid('json')
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
       const job = await queue.getJob(jobId)
 
       if (!job) {
@@ -618,11 +561,10 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const { jobIds, statuses } = c.req.valid('json')
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
       let success = 0
       let failed = 0
       const errors: Array<{ jobId: string; error: string }> = []
@@ -748,11 +690,10 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const { jobIds, removeScheduler } = c.req.valid('json')
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
       let success = 0
       let schedulersRemoved = 0
       const errors: Array<{ jobId: string; error: string }> = []
@@ -853,11 +794,10 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const { jobIds, jobData } = c.req.valid('json')
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
       let success = 0
       const errors: Array<{ jobId: string; error: string }> = []
 
@@ -885,23 +825,23 @@ const app = new Hono()
     '/:queueName/jobs',
     zValidator(
       'json',
-      z
-        .object({
-          name: z.string(),
-          data: z.unknown(),
-        })
-        .merge(jobOptionsSchema)
+      z.object({
+        name: z.string(),
+        data: z.unknown(),
+        delay: z.number().optional(),
+        priority: z.number().optional(),
+        attempts: z.number().optional(),
+      })
     ),
     async (c) => {
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
-      const { name, data, ...options } = c.req.valid('json')
+      const { name, data, delay, priority, attempts } = c.req.valid('json')
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
-      const job = await queue.add(name, data, buildQueueAddOptions(options))
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+      const job = await queue.add(name, data, { delay, priority, attempts })
 
       return c.json({
         jobId: job.id,

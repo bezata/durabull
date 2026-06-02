@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { configureDurabullTelemetry } from '@durabull/analytics/browser'
+import { configureDurabullTelemetry } from '@durabull/analytics'
 import type { QueryClient } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import {
@@ -18,9 +18,10 @@ import {
   Calendar,
   Database,
   Layers,
+  Link2,
   Loader2,
   Network,
-  Settings,
+  Users,
 } from 'lucide-react'
 import { PostHogProvider } from 'posthog-js/react'
 import { useEffect, useMemo, useState } from 'react'
@@ -37,7 +38,7 @@ import { ThemeProvider } from '@/components/theme-provider'
 import { Badge } from '@/components/ui/badge'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Toaster } from '@/components/ui/sonner'
-import { getOpenAlertCount, useAlertSummary } from '@/hooks/use-alerts'
+import { useAlertSummary } from '@/hooks/use-alerts'
 import { useAppConfig } from '@/hooks/use-app-config'
 import { useAppMode } from '@/hooks/use-app-mode'
 import { useAuth } from '@/hooks/use-auth'
@@ -45,8 +46,6 @@ import { useIsElectronShell } from '@/hooks/use-electron-shell'
 import { type Organization, useOrganizations } from '@/hooks/use-organization'
 import { usePageViewTracking } from '@/hooks/use-page-view-tracking'
 import { APP_BUILD_INFO } from '@/lib/app-version'
-import { type NavMatchMode, isNavLinkActive } from '@/lib/nav-link-active'
-import { SESSION_KEYS, type SessionWithActiveOrganization } from '@/lib/session-keys'
 import { cn } from '@/lib/utils'
 
 /**
@@ -64,9 +63,7 @@ function useCurrentOrgSlug(): string | undefined {
   if (paramsOrgSlug) return paramsOrgSlug
 
   // Fall back to active organization from session
-  const activeOrgId = (session as SessionWithActiveOrganization)?.[
-    SESSION_KEYS.ACTIVE_ORGANIZATION_ID
-  ]
+  const activeOrgId = (session as { activeOrganizationId?: string })?.activeOrganizationId
   if (activeOrgId && organizations) {
     const activeOrg = organizations.find((org: Organization) => org.id === activeOrgId)
     if (activeOrg) return activeOrg.slug
@@ -79,7 +76,7 @@ const USE_DEVTOOLS = false
 
 // Public routes that don't require authentication (auth-related only)
 // Marketing/landing pages are now in the separate docs app
-const PUBLIC_ROUTES = ['/login', '/signup', '/auth-error', '/consent']
+const PUBLIC_ROUTES = ['/login', '/signup', '/auth-error']
 
 // Check if a path matches an invite route pattern
 const isInviteRoute = (pathname: string) => pathname.startsWith('/invite/')
@@ -194,8 +191,6 @@ function RootLayout() {
   const location = useLocation()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const isElectronShell = useIsElectronShell()
-  const orgSlug = useCurrentOrgSlug()
-  const settingsPath = orgSlug ? `/${orgSlug}/settings/connections` : '/settings'
 
   usePageViewTracking()
 
@@ -297,7 +292,7 @@ function RootLayout() {
 
             {/* User menu at bottom */}
             <div className="shrink-0 border-t p-3">
-              <NavUser user={displayUser} settingsPath={settingsPath} />
+              <NavUser user={displayUser} />
             </div>
           </aside>
 
@@ -368,7 +363,7 @@ function RootLayout() {
 
               {/* User menu at bottom */}
               <div className="shrink-0 border-t p-3 bg-sidebar-background">
-                <NavUser user={displayUser} settingsPath={settingsPath} />
+                <NavUser user={displayUser} />
               </div>
             </SheetContent>
           </Sheet>
@@ -379,16 +374,17 @@ function RootLayout() {
 }
 
 function SidebarNav() {
+  const { isAuthless } = useAppMode()
   const { currentConnection } = useConnection()
   const { data: alertSummary } = useAlertSummary()
-  const params = useParams({ strict: false }) as { connectionId?: string }
   const connectionId = currentConnection?.id
   // Get orgSlug from route params or fall back to active organization
   const orgSlug = useCurrentOrgSlug()
-  const openAlertsBadgeCount = useMemo(
-    () => getOpenAlertCount(alertSummary?.connections, params.connectionId),
-    [alertSummary?.connections, params.connectionId]
-  )
+  const totalOpenAlerts =
+    alertSummary?.connections.reduce(
+      (sum: number, entry: { count: number }) => sum + entry.count,
+      0
+    ) ?? 0
 
   // If no connection or org is selected, we can still show nav but links won't work
   // The index page will handle redirecting to a connection
@@ -403,7 +399,7 @@ function SidebarNav() {
       <NavLink to={basePath} icon={Layers}>
         Queues
       </NavLink>
-      <NavLink to={`${basePath}/alerts`} icon={BellRing} badge={openAlertsBadgeCount}>
+      <NavLink to={`${basePath}/alerts`} icon={BellRing} badge={totalOpenAlerts}>
         Alerts
       </NavLink>
       <NavLink to={`${basePath}/analytics`} icon={BarChart3}>
@@ -418,28 +414,34 @@ function SidebarNav() {
       <NavLink to={`${basePath}/redis-keys`} icon={Database}>
         KV Explorer
       </NavLink>
-      <NavLink
-        to={orgSlug ? `/${orgSlug}/settings` : '/settings'}
-        icon={Settings}
-        matchMode="section"
-      >
+
+      <div className="mb-2 mt-4 px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
         Settings
+      </div>
+      <NavLink to={orgSlug ? `/${orgSlug}/connections` : '/connections'} icon={Link2}>
+        Connections
       </NavLink>
+      {!isAuthless && (
+        <NavLink to={orgSlug ? `/${orgSlug}/team` : '/team'} icon={Users}>
+          Team
+        </NavLink>
+      )}
     </nav>
   )
 }
 
 function MobileSidebarNav({ onNavigate }: { onNavigate: () => void }) {
+  const { isAuthless } = useAppMode()
   const { currentConnection } = useConnection()
   const { data: alertSummary } = useAlertSummary()
-  const params = useParams({ strict: false }) as { connectionId?: string }
   const connectionId = currentConnection?.id
   // Get orgSlug from route params or fall back to active organization
   const orgSlug = useCurrentOrgSlug()
-  const openAlertsBadgeCount = useMemo(
-    () => getOpenAlertCount(alertSummary?.connections, params.connectionId),
-    [alertSummary?.connections, params.connectionId]
-  )
+  const totalOpenAlerts =
+    alertSummary?.connections.reduce(
+      (sum: number, entry: { count: number }) => sum + entry.count,
+      0
+    ) ?? 0
 
   const basePath =
     orgSlug && connectionId ? `/${orgSlug}/c/${connectionId}` : orgSlug ? `/${orgSlug}` : '/'
@@ -456,7 +458,7 @@ function MobileSidebarNav({ onNavigate }: { onNavigate: () => void }) {
         to={`${basePath}/alerts`}
         icon={BellRing}
         onNavigate={onNavigate}
-        badge={openAlertsBadgeCount}
+        badge={totalOpenAlerts}
       >
         Alerts
       </MobileNavLink>
@@ -472,14 +474,26 @@ function MobileSidebarNav({ onNavigate }: { onNavigate: () => void }) {
       <MobileNavLink to={`${basePath}/redis-keys`} icon={Database} onNavigate={onNavigate}>
         KV Explorer
       </MobileNavLink>
-      <MobileNavLink
-        to={orgSlug ? `/${orgSlug}/settings` : '/settings'}
-        icon={Settings}
-        onNavigate={onNavigate}
-        matchMode="section"
-      >
+
+      <div className="mb-2 mt-4 px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
         Settings
+      </div>
+      <MobileNavLink
+        to={orgSlug ? `/${orgSlug}/connections` : '/connections'}
+        icon={Link2}
+        onNavigate={onNavigate}
+      >
+        Connections
       </MobileNavLink>
+      {!isAuthless && (
+        <MobileNavLink
+          to={orgSlug ? `/${orgSlug}/team` : '/team'}
+          icon={Users}
+          onNavigate={onNavigate}
+        >
+          Team
+        </MobileNavLink>
+      )}
     </nav>
   )
 }
@@ -490,18 +504,18 @@ function MobileNavLink({
   children,
   onNavigate,
   badge,
-  matchMode = 'default',
 }: {
   to: string
   icon: React.ComponentType<{ className?: string }>
   children: React.ReactNode
   onNavigate: () => void
   badge?: number
-  matchMode?: NavMatchMode
 }) {
   const location = useLocation()
 
-  const isActive = isNavLinkActive(location.pathname, to, matchMode)
+  const isActive =
+    location.pathname === to ||
+    (to !== location.pathname.replace(/\/[^/]+$/, '') && location.pathname.startsWith(`${to}/`))
 
   return (
     <Link
@@ -528,17 +542,20 @@ function NavLink({
   icon: Icon,
   children,
   badge,
-  matchMode = 'default',
 }: {
   to: string
   icon: React.ComponentType<{ className?: string }>
   children: React.ReactNode
   badge?: number
-  matchMode?: NavMatchMode
 }) {
   const location = useLocation()
 
-  const isActive = isNavLinkActive(location.pathname, to, matchMode)
+  // Check if this nav link is active
+  // For the base path (queues), we need to check if we're exactly on that path
+  // For other paths, we check if the current path starts with the link path
+  const isActive =
+    location.pathname === to ||
+    (to !== location.pathname.replace(/\/[^/]+$/, '') && location.pathname.startsWith(`${to}/`))
 
   return (
     <Link

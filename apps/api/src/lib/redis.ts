@@ -1,8 +1,5 @@
 import { Queue } from 'bullmq'
 import { Redis } from 'ioredis'
-import { buildIoRedisConnectionOptions, type RedisConnectionOptions } from './connection-options'
-
-export type { RedisConnectionOptions } from './connection-options'
 
 export class RedisUnavailableError extends Error {
   readonly code = 'REDIS_UNAVAILABLE'
@@ -117,12 +114,7 @@ function shouldLogRedisError(connectionId: string, message: string): boolean {
   return true
 }
 
-function buildRedisClient(
-  connectionUrl: string,
-  cacheKey: string,
-  label: string,
-  options?: RedisConnectionOptions
-): Redis {
+function buildRedisClient(connectionUrl: string, cacheKey: string, label: string): Redis {
   const redis = new Redis(connectionUrl, {
     maxRetriesPerRequest: null,
     lazyConnect: true,
@@ -130,7 +122,6 @@ function buildRedisClient(
       if (attempts > REDIS_MAX_RECONNECT_ATTEMPTS) return null
       return Math.min(attempts * REDIS_RECONNECT_BASE_DELAY_MS, REDIS_RECONNECT_MAX_DELAY_MS)
     },
-    ...buildIoRedisConnectionOptions(options),
   })
 
   redis.on('error', (error) => {
@@ -163,14 +154,9 @@ function buildRedisClient(
 export async function getRedis(
   connectionId: string,
   connectionUrl: string,
-  connectionName?: string,
-  options?: RedisConnectionOptions
+  connectionName?: string
 ): Promise<Redis> {
-  const cacheKey = JSON.stringify([
-    connectionId,
-    connectionUrl,
-    options?.allowSelfSignedCerts ?? false,
-  ])
+  const cacheKey = JSON.stringify([connectionId, connectionUrl])
   const existingConnection = redisConnections.get(cacheKey)
   if (existingConnection) {
     if (existingConnection.status !== 'end') {
@@ -194,7 +180,7 @@ export async function getRedis(
   }
 
   const connectPromise = (async () => {
-    const redis = buildRedisClient(connectionUrl, cacheKey, connectionName ?? connectionId, options)
+    const redis = buildRedisClient(connectionUrl, cacheKey, connectionName ?? connectionId)
 
     try {
       await redis.connect()
@@ -229,8 +215,7 @@ export async function getRedis(
 export async function discoverQueues(
   connectionId: string,
   connectionUrl: string,
-  prefix = 'bull',
-  options?: RedisConnectionOptions
+  prefix = 'bull'
 ): Promise<Array<string>> {
   const queueNames = new Set<string>()
   let cursor = '0'
@@ -241,8 +226,7 @@ export async function discoverQueues(
       connectionUrl,
       cursor,
       DEFAULT_QUEUE_SCAN_COUNT,
-      prefix,
-      options
+      prefix
     )
     cursor = page.cursor
     for (const queueName of page.queueNames) {
@@ -263,10 +247,9 @@ export async function scanQueuesPage(
   connectionUrl: string,
   cursor = '0',
   count = DEFAULT_QUEUE_SCAN_COUNT,
-  prefix = 'bull',
-  options?: RedisConnectionOptions
+  prefix = 'bull'
 ): Promise<QueueScanPage> {
-  const redisClient = await getRedis(connectionId, connectionUrl, undefined, options)
+  const redisClient = await getRedis(connectionId, connectionUrl)
   const scanCount = Math.max(100, count)
   const escapedPrefix = prefix.replace(/[\\*?[\]]/g, '\\$&')
   const [nextCursor, keys] = await redisClient.scan(
@@ -297,10 +280,9 @@ export async function scanQueuesPage(
 export async function debugGetBullKeys(
   connectionId: string,
   connectionUrl: string,
-  prefix = 'bull',
-  options?: RedisConnectionOptions
+  prefix = 'bull'
 ): Promise<string[]> {
-  const redisClient = await getRedis(connectionId, connectionUrl, undefined, options)
+  const redisClient = await getRedis(connectionId, connectionUrl)
   const escapedPrefix = prefix.replace(/[\\*?[\]]/g, '\\$&')
   const keys: string[] = []
   let cursor = '0'
@@ -327,16 +309,9 @@ export async function getQueue(
   connectionId: string,
   connectionUrl: string,
   name: string,
-  prefix = 'bull',
-  options?: RedisConnectionOptions
+  prefix = 'bull'
 ): Promise<Queue> {
-  const cacheKey = JSON.stringify([
-    connectionId,
-    connectionUrl,
-    prefix,
-    name,
-    options?.allowSelfSignedCerts ?? false,
-  ])
+  const cacheKey = JSON.stringify([connectionId, connectionUrl, prefix, name])
 
   if (!queues.has(cacheKey)) {
     const queue = new Queue(name, {
@@ -347,7 +322,6 @@ export async function getQueue(
           if (attempts > REDIS_MAX_RECONNECT_ATTEMPTS) return null
           return Math.min(attempts * REDIS_RECONNECT_BASE_DELAY_MS, REDIS_RECONNECT_MAX_DELAY_MS)
         },
-        ...buildIoRedisConnectionOptions(options),
       },
       prefix,
     })
@@ -360,14 +334,11 @@ export async function getQueue(
       }
 
       if (isPermanentRedisConnectionError(message)) {
-        recentRedisConnectionFailures.set(
-          JSON.stringify([connectionId, connectionUrl, options?.allowSelfSignedCerts ?? false]),
-          {
-            message,
-            at: Date.now(),
-            permanent: true,
-          }
-        )
+        recentRedisConnectionFailures.set(JSON.stringify([connectionId, connectionUrl]), {
+          message,
+          at: Date.now(),
+          permanent: true,
+        })
         queue.close().catch(() => {})
         queues.delete(cacheKey)
       }

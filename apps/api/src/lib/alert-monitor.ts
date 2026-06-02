@@ -17,7 +17,6 @@ import {
   type NotificationChannel,
 } from './alert-notifier'
 import { getQueue } from './redis'
-import { toRedisConnectionOptions } from './connection-options'
 
 const DEFAULT_POLL_INTERVAL_MS = 60_000
 const MAX_STARTUP_JITTER_MS = 30_000
@@ -215,13 +214,7 @@ async function processConnection(connectionId: string, rules: AlertRule[]): Prom
     const cursorMap = new Map(cursors.map((cursor) => [cursor.queueName, cursor]))
 
     await processWithConcurrency(queueNames, MAX_CONCURRENT_QUEUES, async (queueName) => {
-      const queue = await getQueue(
-        connectionId,
-        connection.url,
-        queueName,
-        connection.prefix,
-        toRedisConnectionOptions(connection.allowSelfSignedCerts)
-      )
+      const queue = await getQueue(connectionId, connection.url, queueName, connection.prefix)
 
       const [jobCountsRaw, failedMetricsRaw, completedMetricsRaw] = await Promise.all([
         queue.getJobCounts('failed', 'waiting', 'active', 'completed'),
@@ -301,15 +294,7 @@ async function evaluateAndMaybeAlert(
   }
 
   const activeEvent = await alertEventRepository.findActiveFiring(rule.id, snapshot.queueName)
-  if (activeEvent) {
-    try {
-      await processAlertDeliveries(activeEvent, connection, rule.name)
-      await markLegacyNotificationSentIfComplete(activeEvent.id)
-    } catch (error) {
-      console.error('[alert-monitor] Delivery retry failed:', error)
-    }
-    return
-  }
+  if (activeEvent) return
 
   const recentEvent = await alertEventRepository.findMostRecentForRule(rule.id, snapshot.queueName)
   if (recentEvent) {

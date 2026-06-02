@@ -1,8 +1,4 @@
 import {
-  and,
-  eq,
-  getDb,
-  member,
   redisConnectionRepository,
   redisDiscoveredQueueRepository,
   shouldUseEnvConnections,
@@ -12,22 +8,10 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { Redis } from 'ioredis'
 import { z } from 'zod'
-import { buildIoRedisConnectionOptions } from '../lib/connection-options'
 import { resetQueueDiscoveryState } from '../lib/queue-discovery'
 import { validateRedisUrlForEnvironment } from '../lib/url-validation'
 import { requireOrganization } from '../middleware/auth'
 import { connectionTestRateLimiter } from '../middleware/rate-limit'
-
-async function isOrgAdmin(userId: string, organizationId: string): Promise<boolean> {
-  const db = await getDb()
-  const rows = await db
-    .select({ role: member.role })
-    .from(member)
-    .where(and(eq(member.userId, userId), eq(member.organizationId, organizationId)))
-    .limit(1)
-  const role = rows[0]?.role
-  return role === 'owner' || role === 'admin'
-}
 
 const connectionPrefixSchema = z.string().trim().min(1)
 
@@ -47,34 +31,29 @@ const app = new Hono()
       isDefault: conn.isDefault,
       environment: conn.environment,
       prefix: conn.prefix,
-      allowSelfSignedCerts: conn.allowSelfSignedCerts,
     }))
 
     return c.json({ connections })
   })
 
-  // Get a single connection by ID (includes sensitive URL for org admins/owners only)
+  // Get a single connection by ID (includes sensitive URL)
   .get('/:id', async (c) => {
     const { id } = c.req.param()
     const organizationId = c.get('organizationId')!
-    const user = c.get('user')
 
     const conn = await redisConnectionRepository.findById(id, organizationId)
     if (!conn) {
       return c.json({ error: 'Connection not found' }, 404)
     }
 
-    const canViewSecret = user ? await isOrgAdmin(user.id, organizationId) : false
-
     return c.json({
       connection: {
         id: conn.id,
         name: conn.name,
-        url: canViewSecret ? conn.url : null,
+        url: conn.url,
         isDefault: conn.isDefault,
         environment: conn.environment,
         prefix: conn.prefix,
-        allowSelfSignedCerts: conn.allowSelfSignedCerts,
         createdAt: conn.createdAt.toISOString(),
         updatedAt: conn.updatedAt.toISOString(),
       },
@@ -92,7 +71,6 @@ const app = new Hono()
         environment: z.enum(['development', 'staging', 'production']).optional(),
         isDefault: z.boolean().optional(),
         prefix: connectionPrefixSchema.default('bull'),
-        allowSelfSignedCerts: z.boolean().optional(),
       })
     ),
     async (c) => {
@@ -137,7 +115,6 @@ const app = new Hono()
         environment: body.environment ?? 'development',
         isDefault: body.isDefault ?? false,
         prefix: body.prefix,
-        allowSelfSignedCerts: body.allowSelfSignedCerts ?? false,
         organizationId,
       })
 
@@ -149,7 +126,6 @@ const app = new Hono()
             isDefault: conn.isDefault,
             environment: conn.environment,
             prefix: conn.prefix,
-            allowSelfSignedCerts: conn.allowSelfSignedCerts,
           },
         },
         201
@@ -168,7 +144,6 @@ const app = new Hono()
         environment: z.enum(['development', 'staging', 'production']).optional(),
         isDefault: z.boolean().optional(),
         prefix: connectionPrefixSchema.optional(),
-        allowSelfSignedCerts: z.boolean().optional(),
       })
     ),
     async (c) => {
@@ -223,9 +198,6 @@ const app = new Hono()
       if (body.environment !== undefined) updateData.environment = body.environment
       if (body.isDefault === false) updateData.isDefault = false
       if (body.prefix !== undefined) updateData.prefix = body.prefix
-      if (body.allowSelfSignedCerts !== undefined) {
-        updateData.allowSelfSignedCerts = body.allowSelfSignedCerts
-      }
 
       const conn = await redisConnectionRepository.update(id, organizationId, updateData)
       if (!conn) {
@@ -244,7 +216,6 @@ const app = new Hono()
           isDefault: conn.isDefault,
           environment: conn.environment,
           prefix: conn.prefix,
-          allowSelfSignedCerts: conn.allowSelfSignedCerts,
         },
       })
     }
@@ -296,11 +267,10 @@ const app = new Hono()
       'json',
       z.object({
         url: z.string().min(1),
-        allowSelfSignedCerts: z.boolean().optional(),
       })
     ),
     async (c) => {
-      const { url, allowSelfSignedCerts } = c.req.valid('json')
+      const { url } = c.req.valid('json')
 
       // Validate URL to prevent SSRF attacks
       const validation = validateRedisUrlForEnvironment(url)
@@ -322,7 +292,6 @@ const app = new Hono()
           connectTimeout: 5000,
           maxRetriesPerRequest: 1,
           lazyConnect: true,
-          ...buildIoRedisConnectionOptions({ allowSelfSignedCerts }),
         })
 
         await redis.connect()

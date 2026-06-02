@@ -1,7 +1,6 @@
 import { GeistMono } from 'geist/font/mono'
 import { GeistSans } from 'geist/font/sans'
 import type { Metadata } from 'next'
-import { MarketingGoogleAnalytics } from '@/components/google-analytics'
 import { PostHogProvider } from '@/components/posthog-provider'
 import '@/styles/globals.css'
 import '@/styles/landing.css'
@@ -14,7 +13,7 @@ export const metadata: Metadata = {
     template: '%s | Durabull',
   },
   description:
-    'The modern BullMQ dashboard for browser, macOS, Windows, and self-hosted teams. Monitor jobs, debug failures, and scale queues with confidence.',
+    'The modern, powerful dashboard for BullMQ. Monitor jobs, debug failures, and scale your background processing with confidence.',
   metadataBase: new URL('https://durabull.io'),
   keywords: [
     'BullMQ',
@@ -34,7 +33,7 @@ export const metadata: Metadata = {
     url: 'https://durabull.io',
     title: 'Durabull - BullMQ Admin Dashboard',
     description:
-      'The modern BullMQ dashboard for browser, macOS, Windows, and self-hosted teams. Monitor jobs, debug failures, and scale queues with confidence.',
+      'The modern, powerful dashboard for BullMQ. Monitor jobs, debug failures, and scale your background processing with confidence.',
     siteName: 'Durabull',
     images: [
       {
@@ -49,7 +48,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Durabull - BullMQ Admin Dashboard',
     description:
-      'The modern BullMQ dashboard for browser, macOS, Windows, and self-hosted teams. Monitor jobs, debug failures, and scale queues with confidence.',
+      'The modern, powerful dashboard for BullMQ. Monitor jobs, debug failures, and scale your background processing with confidence.',
     images: ['/og-image.png'],
     creator: '@durabullhq',
   },
@@ -70,7 +69,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body
         className={`${GeistSans.variable} ${GeistMono.variable} min-h-screen bg-background font-sans antialiased`}
       >
-        <MarketingGoogleAnalytics />
         <PostHogProvider>{children}</PostHogProvider>
       </body>
     </html>

@@ -1,10 +1,5 @@
-import { createHash } from 'node:crypto'
-
-import { extractBearerToken } from '@durabull/mcp/auth'
 import { env } from '@durabull/env'
 import { createMiddleware } from 'hono/factory'
-
-import { recordMcpTelemetry } from '../mcp/observability/mcp-telemetry'
 
 /**
  * Simple in-memory rate limiter.
@@ -18,11 +13,6 @@ interface RateLimitEntry {
 
 // In-memory store for rate limiting
 const rateLimitStore = new Map<string, RateLimitEntry>()
-
-/** Test-only: clear in-memory counters between cases. */
-export function resetRateLimitStoreForTests(): void {
-  rateLimitStore.clear()
-}
 
 const GENERAL_API_RATE_LIMIT_WINDOW_MS = 60 * 1000
 const GENERAL_API_RATE_LIMIT_MAX_REQUESTS = 600
@@ -55,43 +45,27 @@ interface RateLimitOptions {
   ) => Response | Promise<Response>
 }
 
-function isTrustedProxyEnvironment(): boolean {
-  if (env.TRUST_PROXY === true) return true
-  if (env.DURABULL_CLOUD === true) return true
-  return false
-}
-
-/**
- * Resolve a client IP from forwarding headers when the deployment sits behind a trusted proxy.
- * Ignores spoofable headers on direct or untrusted ingress so they cannot mint fresh rate-limit keys.
- */
-function getTrustedClientIp(c: Parameters<ReturnType<typeof createMiddleware>>[0]): string | null {
-  if (!isTrustedProxyEnvironment()) return null
-
-  const cfIp = c.req.header('cf-connecting-ip')?.trim()
-  if (cfIp) return cfIp
-
-  const realIp = c.req.header('x-real-ip')?.trim()
-  if (realIp) return realIp
-
-  const forwarded = c.req.header('x-forwarded-for')
-  if (forwarded) {
-    const ips = forwarded
-      .split(',')
-      .map((ip) => ip.trim())
-      .filter(Boolean)
-    // Use the rightmost hop (appended by the trusted proxy), not the client-spoofable leftmost entry.
-    return ips.at(-1) ?? null
-  }
-
-  return null
-}
-
 /**
  * Get client identifier for rate limiting.
+ * Uses X-Forwarded-For header (from reverse proxy) or falls back to a default.
  */
 function getClientKey(c: Parameters<ReturnType<typeof createMiddleware>>[0]): string {
-  return getTrustedClientIp(c) ?? 'unknown-client'
+  // In production behind a reverse proxy, use X-Forwarded-For
+  const forwarded = c.req.header('x-forwarded-for')
+  if (forwarded) {
+    // Take the first IP (original client)
+    return forwarded.split(',')[0].trim()
+  }
+
+  // Fall back to CF-Connecting-IP (Cloudflare) or X-Real-IP
+  const cfIp = c.req.header('cf-connecting-ip')
+  if (cfIp) return cfIp
+
+  const realIp = c.req.header('x-real-ip')
+  if (realIp) return realIp
+
+  // Last resort - this won't work well behind proxies
+  return 'unknown-client'
 }
 
 /**
@@ -125,6 +99,15 @@ function shouldSkipRateLimiting(): boolean {
 }
 
 /**
+ * Check if the client key indicates local/test traffic that shouldn't be rate limited.
+ * This handles cases where environment variables aren't properly set.
+ */
+function isLocalClient(clientKey: string): boolean {
+  // "unknown-client" means no forwarding headers - local development/testing
+  return clientKey === 'unknown-client'
+}
+
+/**
  * Creates a rate limiting middleware for Hono.
  */
 export function rateLimiter(options: RateLimitOptions) {
@@ -137,6 +120,11 @@ export function rateLimiter(options: RateLimitOptions) {
     }
 
     const clientKey = keyGenerator(c)
+
+    // Skip rate limiting for local clients (no forwarding headers = local dev/test)
+    if (isLocalClient(clientKey)) {
+      return next()
+    }
     const key = `${keyPrefix}:${clientKey}`
     const now = Date.now()
 
@@ -220,7 +208,7 @@ export const apiRateLimiter = rateLimiter({
         error: 'Too Many Requests',
         code: 'RATE_LIMITED',
         message: 'Rate limit exceeded. Please slow down.',
-        retryAfter: Math.ceil(GENERAL_API_RATE_LIMIT_WINDOW_MS / 1000),
+        retryAfter: 10,
       },
       429
     ),
@@ -254,53 +242,4 @@ export const connectionTestRateLimiter = rateLimiter({
   windowMs: 60 * 1000, // 1 minute
   limit: 10, // 10 connection tests per minute
   keyPrefix: 'rl:conn-test',
-})
-
-/**
- * Rate limiter for MCP Streamable HTTP ingress at /mcp.
- */
-function mcpIngressRateLimitKey(c: Parameters<ReturnType<typeof createMiddleware>>[0]): string {
-  const bearerToken = extractBearerToken(c.req.header('Authorization'))
-  if (bearerToken) {
-    return `bearer:${createHash('sha256').update(bearerToken).digest('hex').slice(0, 24)}`
-  }
-
-  return getTrustedClientIp(c) ?? 'mcp-anonymous'
-}
-
-/** Stricter limit for dynamic MCP OAuth client registration. */
-export const mcpOAuthRegisterRateLimiter = rateLimiter({
-  windowMs: 60 * 1000,
-  limit: 20,
-  keyPrefix: 'rl:mcp-oauth-register',
-  keyGenerator: mcpIngressRateLimitKey,
-  onRateLimit: (c) =>
-    c.json(
-      {
-        error: 'Too Many Requests',
-        code: 'RATE_LIMITED',
-        message: 'MCP OAuth client registration rate limit exceeded.',
-        retryAfter: 60,
-      },
-      429
-    ),
-})
-
-export const mcpRateLimiter = rateLimiter({
-  windowMs: 60 * 1000,
-  limit: 120,
-  keyPrefix: 'rl:mcp',
-  keyGenerator: mcpIngressRateLimitKey,
-  onRateLimit: (c) => {
-    recordMcpTelemetry({ signal: 'rate_limited_ingress' })
-    return c.json(
-      {
-        error: 'Too Many Requests',
-        code: 'RATE_LIMITED',
-        message: 'MCP rate limit exceeded. Please slow down.',
-        retryAfter: 60,
-      },
-      429
-    )
-  },
 })

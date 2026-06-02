@@ -16,15 +16,6 @@ import {
 } from '@durabull/dal'
 import { env } from '@durabull/env'
 import type { CursorState, QueueSnapshot } from './alert-evaluator'
-import * as alertNotifierModule from './alert-notifier'
-import * as redisModule from './redis'
-
-// `mock.module` is process-global and is NOT reverted by `mock.restore()`, so the
-// notifier/redis mocks below would leak into other test files (e.g. the alerts
-// route tests rely on the real `processAlertDeliveries`). Snapshot the real
-// modules now and reinstall them after every test to keep the suite isolated.
-const realAlertNotifierModule = { ...alertNotifierModule }
-const realRedisModule = { ...redisModule }
 
 const TEST_ORG_ID = 'alert-monitor-org'
 
@@ -75,7 +66,6 @@ function createConnection(): RedisConnection {
     environment: 'development',
     isDefault: true,
     prefix: 'bull',
-    allowSelfSignedCerts: false,
     createdAt: now,
     updatedAt: now,
   }
@@ -166,9 +156,6 @@ describe('alert monitor', () => {
   })
 
   afterEach(async () => {
-    mock.restore()
-    mock.module('./alert-notifier', () => realAlertNotifierModule)
-    mock.module('./redis', () => realRedisModule)
     await closeDb()
     mutableEnv.DATABASE_URL = originalDatabaseUrl
     mutableEnv.RESEND_API_KEY = originalResendKey
@@ -349,58 +336,6 @@ describe('alert monitor', () => {
       createConnection()
     )
 
-    expect(await listRuleEvents(rule.id)).toHaveLength(1)
-  })
-
-  it('retries due deliveries when an aggregate rule is still firing', async () => {
-    const processAlertDeliveriesMock = mock(
-      async (_event: { id: string }, _connection: RedisConnection, _ruleName: string) => {}
-    )
-    mock.module('./alert-notifier', () => ({
-      dispatchAlertNotification: mock(async () => {}),
-      processAlertDeliveries: processAlertDeliveriesMock,
-    }))
-
-    const { __alertMonitorTestUtils } = await loadMonitorModule()
-    const rule = await alertRuleRepository.create({
-      organizationId: TEST_ORG_ID,
-      connectionId: testConnectionId,
-      queueName: 'email-send',
-      name: 'Failure threshold',
-      type: 'failure_threshold',
-      config: { count: 5, windowMinutes: 5 },
-      cooldownMinutes: 30,
-    })
-
-    const activeEvent = await alertEventRepository.create({
-      alertRuleId: rule.id,
-      organizationId: TEST_ORG_ID,
-      connectionId: testConnectionId,
-      queueName: 'email-send',
-      type: rule.type,
-      status: 'firing',
-      summary: 'Already firing',
-      context: {},
-      firedAt: new Date(Date.now() - 5 * 60_000),
-    })
-
-    await __alertMonitorTestUtils.evaluateAndMaybeAlert(
-      rule,
-      createSnapshot(),
-      {
-        lastCheckedAt: new Date(Date.now() - 5 * 60_000),
-        lastFailedCount: 0,
-        lastCompletedCount: 100,
-      },
-      createConnection()
-    )
-
-    expect(processAlertDeliveriesMock).toHaveBeenCalledTimes(1)
-    expect(processAlertDeliveriesMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: activeEvent.id }),
-      expect.anything(),
-      expect.anything()
-    )
     expect(await listRuleEvents(rule.id)).toHaveLength(1)
   })
 

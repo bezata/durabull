@@ -1,6 +1,5 @@
 import { Hono } from 'hono'
 import { discoverQueues, getQueue, safeGetWorkers } from '../lib/redis'
-import { getConnectionRedisOptions } from '../lib/connection-options'
 
 // Default and max page sizes for pagination
 const DEFAULT_PAGE_SIZE = 50
@@ -13,7 +12,6 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const redisOptions = getConnectionRedisOptions(c)
     const pageStr = c.req.query('page')
     const pageSizeStr = c.req.query('pageSize')
 
@@ -23,7 +21,7 @@ const app = new Hono()
       MAX_PAGE_SIZE
     )
 
-    const allQueueNames = await discoverQueues(connectionId, connectionUrl, connectionPrefix, redisOptions)
+    const allQueueNames = await discoverQueues(connectionId, connectionUrl, connectionPrefix)
     const totalQueues = allQueueNames.length
 
     // Paginate the queue names BEFORE fetching worker details
@@ -48,7 +46,7 @@ const app = new Hono()
 
     await Promise.all(
       paginatedQueueNames.map(async (queueName) => {
-        const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
+        const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
         const [workers, isPaused, counts] = await Promise.all([
           safeGetWorkers(queue),
           queue.isPaused(),
