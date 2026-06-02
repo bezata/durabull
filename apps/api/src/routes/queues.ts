@@ -15,6 +15,7 @@ import {
   waitForQueueDiscovery,
 } from '../lib/queue-discovery'
 import { deleteQueueWithDiscoveryCleanup } from '../lib/delete-queue'
+import { getConnectionRedisOptions } from '../lib/connection-options'
 import { debugGetBullKeys, getQueue, safeGetWorkers } from '../lib/redis'
 
 // Default and max page sizes for pagination
@@ -190,7 +191,8 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const keys = await debugGetBullKeys(connectionId, connectionUrl, connectionPrefix)
+    const redisOptions = getConnectionRedisOptions(c)
+    const keys = await debugGetBullKeys(connectionId, connectionUrl, connectionPrefix, redisOptions)
 
     // Group keys by pattern to make it easier to understand
     const metaKeys = keys.filter((k) => k.endsWith(':meta'))
@@ -221,6 +223,7 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
 
     const scanCountParam = c.req.query('scanCount')
     const waitParam = c.req.query('wait')
@@ -229,6 +232,7 @@ const app = new Hono()
 
     const status = await startQueueDiscovery(connectionId, connectionUrl, {
       prefix: connectionPrefix,
+      allowSelfSignedCerts: redisOptions.allowSelfSignedCerts,
       scanCount:
         requestedScanCount && Number.isFinite(requestedScanCount) ? requestedScanCount : undefined,
     })
@@ -245,12 +249,10 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
-    const pageStr = c.req.query('page')
-    const pageSizeStr = c.req.query('pageSize')
-
-    const page = pageStr ? parseInt(pageStr, 10) : 1
+    const redisOptions = getConnectionRedisOptions(c)
+    const page = Math.max(1, parseInteger(c.req.query('page')) ?? 1)
     const pageSize = Math.min(
-      pageSizeStr ? parseInt(pageSizeStr, 10) : DEFAULT_PAGE_SIZE,
+      parseInteger(c.req.query('pageSize')) ?? DEFAULT_PAGE_SIZE,
       MAX_PAGE_SIZE
     )
 
@@ -267,7 +269,10 @@ const app = new Hono()
       discovery.lastError !== null
 
     if (total === 0 && !hasDiscoveryAttempt) {
-      await startQueueDiscovery(connectionId, connectionUrl, { prefix: connectionPrefix })
+      await startQueueDiscovery(connectionId, connectionUrl, {
+        prefix: connectionPrefix,
+        allowSelfSignedCerts: redisOptions.allowSelfSignedCerts,
+      })
       discovery = await getQueueDiscoveryStatus(connectionId)
       total = discovery.indexed.total
     }
@@ -277,16 +282,29 @@ const app = new Hono()
       limit: pageSize,
     })
 
-    const queuesData = await Promise.all(
-      indexedQueues.map(async (indexedQueue) => {
-        const queue = await getQueue(connectionId, connectionUrl, indexedQueue.name, connectionPrefix)
-        const [counts, isPaused] = await Promise.all([queue.getJobCounts(), queue.isPaused()])
+    const allIndexedQueues = total > pageSize
+      ? await redisDiscoveredQueueRepository.listByConnection(connectionId, { offset: 0, limit: total })
+      : indexedQueues
 
-        const status: 'paused' | 'active' = isPaused ? 'paused' : 'active'
-        return {
-          name: indexedQueue.name,
-          status,
-          jobCounts: {
+    const pageQueueNames = new Set(indexedQueues.map((q) => q.name))
+    const totalJobCounts = { waiting: 0, active: 0, delayed: 0, completed: 0, failed: 0 }
+
+    function accumulateCounts(counts: Record<string, number>) {
+      totalJobCounts.waiting += counts.waiting ?? 0
+      totalJobCounts.active += counts.active ?? 0
+      totalJobCounts.delayed += counts.delayed ?? 0
+      totalJobCounts.completed += counts.completed ?? 0
+      totalJobCounts.failed += counts.failed ?? 0
+    }
+
+    const [queuesData] = await Promise.all([
+      Promise.all(
+        indexedQueues.map(async (indexedQueue) => {
+          const queue = await getQueue(connectionId, connectionUrl, indexedQueue.name, connectionPrefix, redisOptions)
+          const [counts, isPaused] = await Promise.all([queue.getJobCounts(), queue.isPaused()])
+
+          const status: 'paused' | 'active' = isPaused ? 'paused' : 'active'
+          const jobCounts = {
             waiting: counts.waiting ?? 0,
             active: counts.active ?? 0,
             delayed: counts.delayed ?? 0,
@@ -294,12 +312,28 @@ const app = new Hono()
             failed: counts.failed ?? 0,
             paused: counts.paused ?? 0,
             prioritized: counts.prioritized ?? 0,
-          },
-          isPaused,
-          discoveryState: indexedQueue.state,
-        }
-      })
-    )
+          }
+
+          accumulateCounts(jobCounts)
+
+          return {
+            name: indexedQueue.name,
+            status,
+            jobCounts,
+            isPaused,
+            discoveryState: indexedQueue.state,
+          }
+        })
+      ),
+      Promise.all(
+        allIndexedQueues
+          .filter((iq) => !pageQueueNames.has(iq.name))
+          .map(async (iq) => {
+            const queue = await getQueue(connectionId, connectionUrl, iq.name, connectionPrefix, redisOptions)
+            accumulateCounts(await queue.getJobCounts())
+          })
+      ),
+    ])
 
     return c.json({
       queues: queuesData,
@@ -308,6 +342,7 @@ const app = new Hono()
       pageSize,
       totalPages: Math.ceil(total / pageSize),
       hasMore: end < total,
+      totalJobCounts,
       discovery,
     })
   })
@@ -316,8 +351,9 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
     const [counts, isPaused, workers, schedulers] = await Promise.all([
       queue.getJobCounts(),
       queue.isPaused(),
@@ -355,6 +391,7 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
     const query = c.req.valid('query')
 
@@ -390,7 +427,7 @@ const app = new Hono()
     const includePrometheus = parseBoolean(query.includePrometheus)
     const priorities = parsePriorities(query.priorities)
 
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
     const metrics = await collectQueueNativeMetrics(queue, {
       queueName,
       start,
@@ -407,8 +444,9 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
     await queue.pause()
     return c.json({ success: true })
   })
@@ -417,8 +455,9 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
     await queue.resume()
     return c.json({ success: true })
   })
@@ -437,9 +476,10 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const { status, gracePeriod = 0, limit = 1000 } = c.req.valid('json')
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
 
       const cleanStatus = cleanStatusMap[status as PurgeableQueueStatus]
       if (!cleanStatus) {
@@ -469,6 +509,7 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const { confirmName, statuses, keepMostRecent } = c.req.valid('json')
 
@@ -491,7 +532,7 @@ const app = new Hono()
         return c.json({ error: 'At least one status must be selected for purge' }, 400)
       }
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
       const removedByStatus = Object.fromEntries(
         statusesToPurge.map((status) => [status, 0])
       ) as Record<PurgeableQueueStatus, number>
@@ -699,8 +740,9 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
     await deleteQueueWithDiscoveryCleanup(connectionId, queueName, queue)
     return c.json({ success: true })
   })
@@ -717,6 +759,7 @@ const app = new Hono()
       const connectionId = c.get('connectionId')
       const connectionUrl = c.get('connectionUrl')
       const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
       const queueName = c.req.param('queueName')
       const { confirmName } = c.req.valid('json')
 
@@ -725,7 +768,7 @@ const app = new Hono()
         return c.json({ error: 'Queue name confirmation does not match', canDelete: false }, 400)
       }
 
-      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+      const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
       const counts = await queue.getJobCounts()
 
       // Calculate total jobs (excluding completed as they can be cleaned)
@@ -764,8 +807,9 @@ const app = new Hono()
     const connectionId = c.get('connectionId')
     const connectionUrl = c.get('connectionUrl')
     const connectionPrefix = c.get('connectionPrefix')
+    const redisOptions = getConnectionRedisOptions(c)
     const queueName = c.req.param('queueName')
-    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix)
+    const queue = await getQueue(connectionId, connectionUrl, queueName, connectionPrefix, redisOptions)
     const counts = await queue.getJobCounts()
 
     const totalActiveJobs =

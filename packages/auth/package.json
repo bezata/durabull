@@ -11,6 +11,10 @@
     "./client": {
       "types": "./src/client.ts",
       "import": "./src/client.ts"
+    },
+    "./mcp-consent": {
+      "types": "./src/mcp-consent.ts",
+      "import": "./src/mcp-consent.ts"
     }
   },
   "scripts": {
@@ -19,6 +23,7 @@
   "dependencies": {
     "@durabull/dal": "workspace:*",
     "@durabull/env": "workspace:*",
+    "@durabull/mcp": "workspace:*",
     "better-auth": "^1.4.9"
   },
   "devDependencies": {

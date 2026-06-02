@@ -1,8 +1,25 @@
-import { authSchema, eq, getDb, organizationSchema, user } from '@durabull/dal'
+import {
+  authSchema,
+  eq,
+  getDb,
+  oauthAccessToken,
+  oauthApplication,
+  oauthConsent,
+  organizationSchema,
+  user,
+  type NewOauthAccessToken,
+} from '@durabull/dal'
 import { env } from '@durabull/env'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { organization } from 'better-auth/plugins'
+import { mcp, organization } from 'better-auth/plugins'
+import {
+  getCanonicalMcpResourceUri,
+  MCP_PHASE1_SCOPES,
+  MCP_OAUTH_SCOPES_SUPPORTED,
+  normalizeResourceUri,
+} from '@durabull/mcp/auth'
+import { MCP_OAUTH_CONSENT_PATH } from './mcp-consent'
 
 const isProduction = env.NODE_ENV === 'production'
 
@@ -129,6 +146,9 @@ export async function createAuth(options?: CreateAuthOptions) {
         organization: organizationSchema.organization,
         member: organizationSchema.member,
         invitation: organizationSchema.invitation,
+        oauthApplication,
+        oauthAccessToken,
+        oauthConsent,
       },
     }),
     logger: customLogger,
@@ -181,6 +201,43 @@ export async function createAuth(options?: CreateAuthOptions) {
           },
         },
       },
+      oauthAccessToken: {
+        create: {
+          before: async (token: NewOauthAccessToken) => {
+            const canonicalResource = getCanonicalMcpResourceUri(
+              options?.baseURL ?? env.APP_BASE_URL
+            )
+            const normalizedResource = normalizeResourceUri(token.resource ?? canonicalResource)
+            return {
+              data: {
+                ...token,
+                resource: normalizedResource,
+              },
+            }
+          },
+          after: async (token: { id: string; resource: string | null }) => {
+            const canonicalResource = normalizeResourceUri(
+              getCanonicalMcpResourceUri(
+                options?.baseURL ?? env.APP_BASE_URL
+              )
+            )
+
+            // Better Auth may occasionally persist null `resource` on MCP tokens; patch only that case.
+            if (typeof token.resource === 'string' && token.resource.trim().length > 0) {
+              return
+            }
+
+            try {
+              await db
+                .update(oauthAccessToken)
+                .set({ resource: canonicalResource, updatedAt: new Date() })
+                .where(eq(oauthAccessToken.id, token.id))
+            } catch (error) {
+              console.error('[Better Auth] Failed to set MCP resource on access token:', error)
+            }
+          },
+        },
+      },
     },
     plugins: [
       organization({
@@ -190,6 +247,18 @@ export async function createAuth(options?: CreateAuthOptions) {
         ...(options?.sendInvitationEmail && {
           sendInvitationEmail: options.sendInvitationEmail,
         }),
+      }),
+      mcp({
+        loginPage: '/login',
+        resource: getCanonicalMcpResourceUri(options?.baseURL ?? env.APP_BASE_URL),
+        oidcConfig: {
+          loginPage: '/login',
+          consentPage: MCP_OAUTH_CONSENT_PATH,
+          scopes: [...MCP_PHASE1_SCOPES],
+          metadata: {
+            scopes_supported: [...MCP_OAUTH_SCOPES_SUPPORTED],
+          },
+        },
       }),
     ],
   })

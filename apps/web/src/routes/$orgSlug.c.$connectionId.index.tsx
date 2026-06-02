@@ -10,7 +10,7 @@ import {
   Timer,
   Zap,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppTopBar } from '@/components/app-top-bar'
 import { QueueTable } from '@/components/queue-table'
 import { Button } from '@/components/ui/button'
@@ -18,12 +18,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
-  type ListQueuesResponse,
   useDiscoverQueues,
   useQueueDiscoveryStatus,
   useQueues,
 } from '@/hooks/use-queues'
 import { REDIS_CONNECTION_ERROR_MESSAGE } from '@/lib/api'
+import { PAGINATION } from '@/lib/constants'
 import { cn, formatNumber } from '@/lib/utils'
 
 const AUTO_DISCOVERY_MIN_INTERVAL_MS = 5 * 60 * 1000
@@ -52,7 +52,11 @@ export const Route = createFileRoute('/$orgSlug/c/$connectionId/')({
 function Dashboard() {
   const routeParams = useParams({ strict: false }) as { connectionId?: string }
   const connectionId = routeParams.connectionId ?? ''
-  const { data, isLoading, error } = useQueues()
+  const [page, setPage] = useState(1)
+  const { data, isLoading, error, isPlaceholderData } = useQueues({
+    page,
+    pageSize: PAGINATION.QUEUES_PAGE_SIZE,
+  })
   const discoveryQuery = useQueueDiscoveryStatus()
   const discoverMutation = useDiscoverQueues()
   const hasAutoTriggeredDiscovery = useRef(false)
@@ -81,6 +85,7 @@ function Dashboard() {
   useEffect(() => {
     if (!connectionId) return
     hasAutoTriggeredDiscovery.current = false
+    setPage(1)
   }, [connectionId])
 
   useEffect(() => {
@@ -156,24 +161,7 @@ function Dashboard() {
   }
 
   const queues = data?.queues ?? []
-  type Queue = ListQueuesResponse['queues'][number]
-  type Totals = {
-    waiting: number
-    active: number
-    failed: number
-    delayed: number
-    completed: number
-  }
-  const totals = queues.reduce<Totals>(
-    (acc: Totals, q: Queue) => ({
-      waiting: acc.waiting + q.jobCounts.waiting,
-      active: acc.active + q.jobCounts.active,
-      failed: acc.failed + q.jobCounts.failed,
-      delayed: acc.delayed + q.jobCounts.delayed,
-      completed: acc.completed + q.jobCounts.completed,
-    }),
-    { waiting: 0, active: 0, failed: 0, delayed: 0, completed: 0 }
-  )
+  const totals = data?.totalJobCounts ?? { waiting: 0, active: 0, failed: 0, delayed: 0, completed: 0 }
 
   return (
     <TooltipProvider>
@@ -247,14 +235,13 @@ function Dashboard() {
                 </span>
               )}
             </div>
-            {queues.some((q) => q.jobCounts.active > 0) && (
+            {totals.active > 0 && (
               <div className="flex items-center gap-2 text-sm text-blue-600 dark:text-blue-400">
                 <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
                 </span>
-                {queues.reduce((acc: number, q: Queue) => acc + q.jobCounts.active, 0)} jobs
-                processing
+                {formatNumber(totals.active)} jobs processing
               </div>
             )}
           </div>
@@ -279,10 +266,17 @@ function Dashboard() {
                 ))}
               </div>
             </div>
-          ) : queues.length === 0 ? (
+          ) : (data?.total ?? 0) === 0 ? (
             <EmptyState />
           ) : (
-            <QueueTable queues={queues} />
+            <QueueTable
+              queues={queues}
+              page={data?.page ?? 1}
+              totalPages={data?.totalPages ?? 1}
+              total={data?.total ?? 0}
+              isPlaceholderData={isPlaceholderData}
+              onPageChange={setPage}
+            />
           )}
         </div>
       </div>
