@@ -418,7 +418,7 @@ export function useJob(queueName: string, jobId: string) {
     queryKey: queryKeys.job(connectionId ?? '', queueName, jobId),
     queryFn: async () => {
       const res = await api.c[':connectionId'].queues[':queueName'].jobs[':jobId'].$get({
-        param: { connectionId: connectionId!, queueName, jobId },
+        param: { connectionId: connectionId!, queueName, jobId: encodeURIComponent(jobId) },
       })
       return handleRes<GetJobResponse>(res)
     },
@@ -853,7 +853,7 @@ export function useClearJobLogs() {
     }) => {
       const res = await api.c[':connectionId'].queues[':queueName'].jobs[':jobId'].logs.clear.$post(
         {
-          param: { connectionId: connectionId!, queueName, jobId },
+          param: { connectionId: connectionId!, queueName, jobId: encodeURIComponent(jobId) },
           json: { keepMostRecent },
         }
       )
@@ -898,7 +898,7 @@ export function useClearJobStacktraces() {
       const res = await api.c[':connectionId'].queues[':queueName'].jobs[
         ':jobId'
       ].stacktraces.clear.$post({
-        param: { connectionId: connectionId!, queueName, jobId },
+        param: { connectionId: connectionId!, queueName, jobId: encodeURIComponent(jobId) },
         json: { keepMostRecent },
       })
       return handleRes<{ success: boolean; removed: number; kept: number }>(res)
