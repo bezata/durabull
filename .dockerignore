@@ -21,6 +21,8 @@ out
 .vscode
 .idea
 .cursor
+.claude
+.agents
 *.swp
 *.swo
 
